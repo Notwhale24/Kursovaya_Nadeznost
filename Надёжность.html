@@ -1,0 +1,573 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Надёжность мажоритарного резервирования</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font: 16px/1.5 "Segoe UI", Arial, sans-serif;
+      color: #1d2541;
+      background: #edf0fc;
+      --border: #d8dff7;
+      --muted: #525c7a;
+      --accent: #3e46a6;
+      --accent-wash: #f0eeff;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    main { width: min(940px, calc(100% - 32px)); margin: clamp(16px, 4vw, 42px) auto; }
+    header {
+      padding: clamp(22px, 4vw, 40px);
+      margin-bottom: 18px;
+      border-radius: 20px;
+      color: #fff;
+      background: linear-gradient(120deg, #26366f, #4543a0);
+    }
+    h1 { max-width: 34ch; margin: 0; font-size: clamp(1.55rem, 4.8vw, 2.55rem); line-height: 1.16; text-wrap: balance; }
+    h2 { margin: 0 0 14px; font-size: 1.24rem; }
+    .note { color: var(--muted); }
+    .panel {
+      padding: clamp(15px, 3.5vw, 26px);
+      margin: 0 0 18px;
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      background: #fff;
+      box-shadow: 0 5px 16px #232b5810;
+    }
+    fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+    legend { margin-bottom: 8px; font-weight: 650; }
+    .modes, .fields { display: flex; flex-wrap: wrap; gap: 12px 22px; }
+    .modes label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      cursor: pointer;
+    }
+    .modes label:has(input:checked) { border-color: #777fd4; background: var(--accent-wash); }
+    .modes { flex-wrap: nowrap; align-items: center; gap: 8px; margin-bottom: 18px; }
+    input[type=radio] { accent-color: var(--accent); margin: 0; }
+    .field { flex: 1 1 190px; }
+    .field label { display: block; font-size: .94rem; font-weight: 620; margin-bottom: 5px; }
+    input[type=text] { width: 100%; padding: 8px 10px; border: 1px solid #9fa9ce; border-radius: 7px; background: #fafbff; font: inherit; color: inherit; }
+    input[aria-invalid=true] { border-color: #a53149; }
+    .note { font-size: .91rem; margin: 9px 0; }
+    button { border: 0; border-radius: 8px; padding: 10px 20px; background: var(--accent); color: white; font: inherit; font-weight: 650; cursor: pointer; }
+    button:hover { background: #30388b; }
+    :focus-visible { outline: 3px solid #6875dc; outline-offset: 3px; }
+    .help-trigger { flex-shrink: 0; margin-left: auto; padding: 5px 12px; color: var(--accent); background: var(--accent-wash); }
+    .help-trigger:hover { background: #e3e7ff; }
+    .help-dialog {
+      width: min(520px, calc(100% - 32px));
+      max-height: calc(100% - 32px);
+      padding: clamp(17px, 5vw, 28px);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      color: inherit;
+      background: #fff;
+    }
+    .help-dialog::backdrop { background: #1d25418c; }
+    .help-dialog ol { margin: 0 0 18px; padding-left: 1.4em; }
+    .help-dialog li + li { margin-top: 6px; }
+    .error { color: #85242d; margin: 9px 0 0; font-weight: 600; }
+    .result-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; }
+    .result-grid > div { padding: 13px 15px; border-radius: 11px; background: var(--accent-wash); }
+    .metric { display: block; color: var(--accent); font-size: 1.8rem; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .metric-caption { margin: 5px 0 0; }
+    .chart { margin: 20px 0 18px; }
+    .chart h3, .calculation h3 { margin: 0 0 8px; font-size: 1.05rem; }
+    .chart-legend { display: flex; flex-wrap: wrap; gap: 5px 16px; margin-bottom: 10px; }
+    .chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .chart-legend span::before { content: ""; width: 15px; border-top: 7px solid var(--accent); }
+    .chart-legend .chart-goal::before { border-top: 2px dashed #aa315c; }
+    .chart-layout { display: grid; grid-template-columns: 3.2em minmax(0, 1fr); gap: 0 8px; font-size: .85rem; }
+    .chart-scale {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding-right: 2px;
+      color: var(--muted);
+      text-align: right;
+      line-height: 1;
+    }
+    .chart-plot {
+      position: relative;
+      height: clamp(150px, 30vw, 220px);
+      border-block: 1px solid var(--border);
+      background: repeating-linear-gradient(to top, var(--border) 0 1px, transparent 1px 25%);
+    }
+    .chart-goal-line {
+      position: absolute;
+      z-index: 1;
+      right: 0;
+      left: 0;
+      bottom: var(--target);
+      border-top: 2px dashed #aa315c;
+      pointer-events: none;
+    }
+    .chart-bars, .chart-labels { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    .chart-bars { height: 100%; align-items: end; justify-items: center; }
+    .chart-bar {
+      width: min(58%, 72px);
+      height: var(--height);
+      border-radius: 6px 6px 0 0;
+      background: #9da9ec;
+    }
+    .chart-bar.minimum { background: var(--accent); }
+    .chart-labels { grid-column: 2; text-align: center; }
+    .chart-label { padding: 5px 2px 0; overflow-wrap: anywhere; }
+    .chart-label span { display: block; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .chart-label.minimum span { color: var(--accent); font-weight: 700; }
+    .chart-axis-title { grid-column: 2; margin: 5px 0 0; text-align: center; }
+    .calculation { margin: 22px 0; }
+    .calculation-list { display: grid; gap: 7px; margin: 0; }
+    .calculation-row { padding: 8px 11px; border-radius: 8px; background: #f5f6ff; }
+    .calculation-row dt { font-size: .88rem; font-weight: 650; color: var(--muted); }
+    .calculation-expression {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 3px 6px;
+      margin: 3px 0 0;
+      font-size: .94rem;
+      font-variant-numeric: tabular-nums;
+      overflow-wrap: anywhere;
+    }
+    .calculation-expression strong { color: var(--accent); }
+    .calculation-reason { margin: 0; font-size: .9rem; }
+    .calculation-reason details { margin-top: 7px; padding-top: 7px; }
+    .calculation-reason p { margin: 6px 0; }
+    .calculation-reason ul { margin: 6px 0 0; padding-left: 1.3em; }
+    .calculation-reason li + li { margin-top: 6px; }
+    .table-wrap { overflow-x: auto; margin: 17px 0 9px; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    caption { text-align: left; font-weight: 650; padding-bottom: 5px; }
+    th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); }
+    thead { background: #edf1ff; }
+    tr.minimum { background: #e3e7ff; }
+    tr.minimum td:first-child { box-shadow: inset 3px 0 var(--accent); font-weight: 700; }
+    details { margin-top: 13px; padding-top: 13px; border-top: 1px solid var(--border); }
+    summary { color: var(--accent); font-weight: 650; cursor: pointer; }
+    @media (max-width: 540px) {
+      .modes { gap: 6px; font-size: .85rem; }
+      .modes label { min-width: 0; gap: 5px; padding: 5px 7px; }
+      .modes input { flex-shrink: 0; }
+      .help-trigger { padding-inline: 8px; }
+      table { table-layout: fixed; font-size: .79rem; }
+      caption { font-size: .95rem; }
+      .chart-layout { font-size: .75rem; }
+      th, td { padding: 6px 4px; overflow-wrap: anywhere; }
+      th:nth-child(1) { width: 12%; }
+      th:nth-child(2) { width: 20%; }
+      th:nth-child(3) { width: 21%; }
+      th:nth-child(4) { width: 27%; }
+      th:nth-child(5) { width: 20%; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Надёжность мажоритарного резервирования</h1>
+    </header>
+    <form class="panel" id="calculator" novalidate>
+      <fieldset>
+        <legend>Надёжность элементов</legend>
+        <div class="modes">
+          <label><input type="radio" name="mode" value="equal" checked> Одинаковая у всех</label>
+          <label><input type="radio" name="mode" value="groups"> Две группы</label>
+          <button type="button" class="help-trigger" id="open-help" aria-haspopup="dialog" aria-controls="help-dialog">Помощь</button>
+        </div>
+      </fieldset>
+      <div class="fields">
+        <div class="field" id="equal-field">
+          <label for="equal">Все пять элементов</label>
+          <input type="text" inputmode="decimal" id="equal" value="0,90" aria-describedby="input-note">
+        </div>
+        <div class="field" data-group hidden>
+          <label for="first-group">Элементы № 1 и 3</label>
+          <input type="text" inputmode="decimal" id="first-group" value="0,95" aria-describedby="input-note">
+        </div>
+        <div class="field" data-group hidden>
+          <label for="second-group">Элементы № 2, 4 и 5</label>
+          <input type="text" inputmode="decimal" id="second-group" value="0,85" aria-describedby="input-note">
+        </div>
+        <div class="field">
+          <label for="target">Требуемая надёжность системы</label>
+          <input type="text" inputmode="decimal" id="target" value="0,98" aria-describedby="input-note">
+        </div>
+      </div>
+      <p class="note" id="input-note">Вводите вероятность от 0 до 1 или значение со знаком %, например 0,95 или 95%.</p>
+      <button type="submit">Рассчитать</button>
+      <p class="error" id="error" role="alert" hidden></p>
+    </form>
+
+    <section class="panel" id="results" aria-labelledby="results-title" hidden>
+      <h2 id="results-title">Результаты расчёта</h2>
+      <div class="result-grid" aria-live="polite">
+        <div>
+          <strong class="metric" id="full-score"></strong>
+          <p class="metric-caption">Надёжность полной схемы «3 из 5»</p>
+        </div>
+        <div>
+          <strong class="metric" id="minimum"></strong>
+          <p class="metric-caption" id="minimum-caption"></p>
+        </div>
+      </div>
+      <section class="chart" aria-labelledby="chart-title">
+        <h3 id="chart-title">Надёжность в зависимости от числа элементов</h3>
+        <div class="chart-legend note">
+          <span class="chart-goal" id="chart-goal"></span>
+          <span id="chart-minimum">Минимальный набор</span>
+        </div>
+        <div class="chart-layout" aria-hidden="true">
+          <div class="chart-scale"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div>
+          <div class="chart-plot" id="chart-plot">
+            <div class="chart-goal-line"></div>
+            <div class="chart-bars" id="chart-bars"></div>
+          </div>
+          <div class="chart-labels" id="chart-labels"></div>
+          <p class="chart-axis-title note">Число элементов</p>
+        </div>
+      </section>
+      <section class="calculation" aria-labelledby="calculation-title">
+        <h3 id="calculation-title">Расчёт надёжности по формулам</h3>
+        <p class="note">Нужно больше половины исправных элементов. Складываем вероятности всех случаев, которые выполняют это условие. В формуле степень при p показывает число исправных элементов, а степень при q — число отказавших. C(n, k) обозначает число способов выбрать k исправных элементов из группы размером n.</p>
+        <dl class="calculation-list" id="calculation-list"></dl>
+      </section>
+      <div class="table-wrap">
+        <table>
+          <caption>Лучший набор для каждого количества элементов</caption>
+          <thead>
+            <tr>
+              <th scope="col">Всего</th>
+              <th scope="col">Должны работать</th>
+              <th scope="col">Номера элементов</th>
+              <th scope="col">Надёжность</th>
+              <th scope="col">Достигнута цель</th>
+            </tr>
+          </thead>
+          <tbody id="comparison"></tbody>
+        </table>
+      </div>
+      <p class="note" id="tie-note">Если несколько наборов дают одинаковую надёжность, показан первый по номерам элементов.</p>
+    </section>
+  </main>
+  <dialog class="help-dialog" id="help-dialog" aria-labelledby="help-title">
+    <h2 id="help-title">Помощь</h2>
+    <ol>
+      <li>Выберите режим и введите надёжность всех элементов или каждой из двух групп.</li>
+      <li>Укажите требуемую надёжность системы. Например, введите 0,98 или 98%.</li>
+      <li>Нажмите «Рассчитать». Программа покажет надёжность полной схемы и минимальный набор, который достигает цели.</li>
+    </ol>
+    <form method="dialog">
+      <button autofocus>Закрыть</button>
+    </form>
+  </dialog>
+  <script>
+    "use strict";
+
+    const total = 5;
+    // Общий знаменатель входных вероятностей и всех итоговых вероятностей.
+    const inputScale = 10n ** 14n;
+    const scoreScale = inputScale ** BigInt(total);
+
+    function parseProbability(value) {
+      const match = value.trim().match(/^(\d*(?:[.,]\d+)?)[ \t]*(%)?$/);
+      if (!match || !match[1]) {
+        throw new Error("введите число от 0 до 1 или процент от 0% до 100%");
+      }
+      const [whole, fraction = ""] = match[1].replace(",", ".").split(".");
+      if (fraction.length > 12) {
+        throw new Error("допустимо до 12 знаков после запятой");
+      }
+      const digits = BigInt((whole || "0") + fraction);
+      const power = 14 - fraction.length - (match[2] ? 2 : 0);
+      const probability = digits * 10n ** BigInt(power);
+      if (probability > inputScale) {
+        throw new Error("значение должно быть от 0 до 1 или от 0% до 100%");
+      }
+      return probability;
+    }
+
+    function probabilityByCount(probabilities) {
+      const n = probabilities.length;
+      const normalization = inputScale ** BigInt(total - n);
+      const counts = Array(n + 1).fill(0n);
+      // Каждый бит состояния задаёт, исправен ли соответствующий элемент.
+      for (let state = 0; state < (1 << n); state++) {
+        let working = 0;
+        let weight = normalization;
+        for (const [index, probability] of probabilities.entries()) {
+          if (state & (1 << index)) {
+            working += 1;
+            weight *= probability;
+          } else {
+            weight *= inputScale - probability;
+          }
+        }
+        counts[working] += weight;
+      }
+      return counts;
+    }
+
+    function solve(probabilities, target) {
+      const requiredScore = target * (scoreScale / inputScale);
+      const best = new Map();
+      for (let mask = 1; mask < (1 << total); mask++) {
+        const indexes = probabilities.map((_, index) => index)
+          .filter(index => mask & (1 << index));
+        const size = indexes.length;
+        const threshold = Math.floor(size / 2) + 1;
+        const selected = indexes.map(index => probabilities[index]);
+        const counts = probabilityByCount(selected);
+        const score = counts.slice(threshold).reduce((sum, value) => sum + value, 0n);
+        const items = indexes.map(index => index + 1).join(", ");
+        const previous = best.get(size);
+        if (!previous || score > previous.score || (score === previous.score && items < previous.items)) {
+          best.set(size, { size, threshold, score, items, indexes, selected, meets: score >= requiredScore });
+        }
+      }
+      return [...best.values()].sort((a, b) => a.size - b.size);
+    }
+
+    function percentage(score) {
+      const precision = 10n ** 10n;
+      const rounded = (score * 100n * precision + scoreScale / 2n) / scoreScale;
+      if (rounded === 0n && score > 0n) return "< 0,0000000001 %";
+      if (rounded === 100n * precision && score < scoreScale) return "> 99,9999999999 %";
+      const whole = (rounded / precision).toString();
+      const fraction = (rounded % precision).toString().padStart(10, "0").replace(/0+$/, "");
+      return whole + (fraction ? "," + fraction : "") + " %";
+    }
+
+    function decimal(value, scale) {
+      const integer = (value / scale).toString();
+      const fraction = (value % scale).toString()
+        .padStart(scale.toString().length - 1, "0").replace(/0+$/, "");
+      return fraction ? integer + "," + fraction : integer;
+    }
+
+    function choose(n, k) {
+      let result = 1;
+      for (let i = 1; i <= k; i++) result = result * (n - i + 1) / i;
+      return result;
+    }
+
+    function powerFactor(value, exponent) {
+      if (exponent === 0) return [];
+      const suffix = exponent > 1 ? "⁰¹²³⁴⁵"[exponent] : "";
+      return [decimal(value, inputScale) + suffix];
+    }
+
+    function formulaTerms(selected, threshold) {
+      const groups = new Map();
+      for (const p of selected) groups.set(p, (groups.get(p) || 0) + 1);
+      let combinations = [{ working: 0, coefficient: 1, factors: [], groups: [] }];
+      for (const [p, size] of groups) {
+        const options = Array.from({ length: size + 1 }, (_, working) => ({
+          working,
+          coefficient: choose(size, working),
+          factors: [...powerFactor(p, working), ...powerFactor(inputScale - p, size - working)],
+          group: { p, size, working }
+        }));
+        combinations = combinations.flatMap(previous => options.map(option => ({
+          working: previous.working + option.working,
+          coefficient: previous.coefficient * option.coefficient,
+          factors: [...previous.factors, ...option.factors],
+          groups: [...previous.groups, option.group]
+        })));
+      }
+      return combinations.filter(term => term.working >= threshold)
+        .sort((a, b) => a.working - b.working)
+        .map(term => ({
+          ...term,
+          formula: (term.coefficient > 1 ? [term.coefficient, ...term.factors] : term.factors).join(" · ")
+        }));
+    }
+
+    const element = id => document.getElementById(id);
+    const form = element("calculator");
+
+    function readProbability(id) {
+      const field = element(id);
+      try {
+        return parseProbability(field.value);
+      } catch (error) {
+        field.setAttribute("aria-invalid", "true");
+        throw new Error(field.labels[0].textContent + " — " + error.message + ".");
+      }
+    }
+
+    function updateMode() {
+      const useGroups = form.elements.mode.value === "groups";
+      element("equal-field").hidden = useGroups;
+      for (const field of document.querySelectorAll("[data-group]")) {
+        field.hidden = !useGroups;
+      }
+    }
+
+    function renderChart(rows, minimum, target) {
+      const targetScore = target * (scoreScale / inputScale);
+      element("chart-goal").textContent = "Цель " + percentage(targetScore);
+      element("chart-minimum").hidden = !minimum;
+      element("chart-plot").style.setProperty("--target", (100 * Number(target) / Number(inputScale)) + "%");
+      const bars = element("chart-bars");
+      const labels = element("chart-labels");
+      bars.replaceChildren();
+      labels.replaceChildren();
+      for (const row of rows) {
+        const scoreLabel = percentage(row.score);
+        const bar = document.createElement("div");
+        bar.className = "chart-bar";
+        bar.style.setProperty("--height", (100 * Number(row.score) / Number(scoreScale)) + "%");
+        bar.title = row.size + " — " + scoreLabel;
+        const label = document.createElement("div");
+        label.className = "chart-label";
+        const size = document.createElement("strong");
+        size.textContent = row.size;
+        const probability = document.createElement("span");
+        probability.textContent = scoreLabel;
+        if (row === minimum) {
+          bar.classList.add("minimum");
+          label.classList.add("minimum");
+        }
+        bars.append(bar);
+        label.append(size, probability);
+        labels.append(label);
+      }
+    }
+
+    function renderFormulas(rows) {
+      const list = element("calculation-list");
+      list.replaceChildren();
+      for (const row of rows) {
+        const block = document.createElement("div");
+        block.className = "calculation-row";
+        const title = document.createElement("dt");
+        const label = row.size === 1 ? "элемент" : "элементы";
+        title.textContent = row.threshold + " из " + row.size + " · " + label + " № " + row.items;
+        const expression = document.createElement("dd");
+        expression.className = "calculation-expression";
+        const terms = formulaTerms(row.selected, row.threshold);
+        for (const [index, term] of terms.entries()) {
+          const part = document.createElement("span");
+          part.textContent = (index === 0 ? "P = " : " + ") + term.formula;
+          expression.append(part);
+        }
+        const value = document.createElement("span");
+        value.textContent = " = " + decimal(row.score, scoreScale);
+        const percent = document.createElement("strong");
+        percent.textContent = "(" + percentage(row.score) + ")";
+        expression.append(value, percent);
+        block.append(title, expression, explainFormula(row, terms));
+        list.append(block);
+      }
+    }
+
+    function explainFormula(row, terms) {
+      const wrapper = document.createElement("dd");
+      wrapper.className = "calculation-reason";
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = "Как идет расчёт";
+      const threshold = document.createElement("p");
+      const elementWord = row.size === 1 ? "элемента" : "элементов";
+      threshold.textContent = "Для " + row.size +
+        " " + elementWord + " берём ⌊" + row.size + "/2⌋ + 1 = " + row.threshold + ".";
+
+      const groupLabels = new Map(terms[0].groups.map(({ p }) => [
+        p, "№ " + row.indexes.filter((_, position) => row.selected[position] === p)
+          .map(index => index + 1).join(", ")
+      ]));
+      const probabilities = document.createElement("p");
+      probabilities.textContent = terms[0].groups.map(({ p, size }) => {
+        const working = decimal(p, inputScale);
+        const label = size === 1 ? "Элемент " : "Элементы ";
+        return label + groupLabels.get(p) + ". Вероятность работы p = " + working +
+          ", вероятность отказа q = 1 − " + working + " = " + decimal(inputScale - p, inputScale) + ".";
+      }).join(" ");
+
+      const cases = document.createElement("ul");
+      for (const term of terms) {
+        const item = document.createElement("li");
+        const groups = term.groups.map(({ p, size, working }) =>
+          groupLabels.get(p) + " (исправных " + working + " из " + size + ", отказов " + (size - working) + ")"
+        );
+        const choices = term.groups.map(({ size, working }) => "C(" + size + ", " + working + ")").join(" · ");
+        const singleFailures = term.groups
+          .filter(({ size, working }) => size > 1 && working === size - 1)
+          .map(({ p }) => "В этой группе отказать может любой из элементов " + groupLabels.get(p) + ". ");
+        item.textContent = groups.join(" и ") + ". " + singleFailures.join("") +
+          "Число способов выбрать исправные элементы " +
+          choices + " = " + term.coefficient + ", слагаемое " + term.formula + ".";
+        cases.append(item);
+      }
+      details.append(summary, threshold, probabilities, cases);
+      wrapper.append(details);
+      return wrapper;
+    }
+
+    function render(rows, target) {
+      const full = rows[total - 1];
+      const minimum = rows.find(row => row.meets);
+      element("full-score").textContent = percentage(full.score);
+      element("minimum").textContent = minimum ? String(minimum.size) : "Недостижимо";
+      element("minimum-caption").textContent = minimum
+        ? "Минимальное число элементов. Набор № " + minimum.items + "."
+        : "Ни один набор из пяти доступных элементов не достигает заданной надёжности.";
+      renderChart(rows, minimum, target);
+      renderFormulas(rows);
+      const body = element("comparison");
+      body.replaceChildren();
+      for (const row of rows) {
+        const line = body.insertRow();
+        if (row === minimum) line.className = "minimum";
+        const values = [row.size, row.threshold, row.items, percentage(row.score), row.meets ? "Да" : "Нет"];
+        for (const value of values) line.insertCell().textContent = value;
+      }
+      element("results").hidden = false;
+    }
+
+    function calculate() {
+      for (const field of form.querySelectorAll("[aria-invalid]")) field.removeAttribute("aria-invalid");
+      const errorMessage = element("error");
+      try {
+        let probabilities;
+        if (form.elements.mode.value === "groups") {
+          const first = readProbability("first-group");
+          const second = readProbability("second-group");
+          probabilities = [first, second, first, second, second];
+        } else {
+          probabilities = Array(total).fill(readProbability("equal"));
+        }
+        const target = readProbability("target");
+        render(solve(probabilities, target), target);
+        errorMessage.hidden = true;
+      } catch (error) {
+        errorMessage.textContent = error.message;
+        errorMessage.hidden = false;
+        element("results").hidden = true;
+      }
+    }
+
+    element("open-help").addEventListener("click", () => element("help-dialog").showModal());
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      calculate();
+    });
+    form.addEventListener("change", event => {
+      if (event.target.name === "mode") {
+        updateMode();
+        calculate();
+      }
+    });
+    updateMode();
+    calculate();
+  </script>
+</body>
+</html>
